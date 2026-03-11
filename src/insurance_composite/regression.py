@@ -198,13 +198,13 @@ class CompositeSeverityRegressor:
         """
         n, p = X.shape
 
-        def _compute_loglik(w, log_sigma, log_alpha_m1, log_delta):
+        def _compute_loglik(w, log_sigma, log_alpha, log_delta_m1):
             sigma = np.exp(log_sigma)
-            alpha = 1.0 + np.exp(log_alpha_m1)
-            delta = np.exp(log_delta)
+            alpha = np.exp(log_alpha)          # alpha > 0 always
+            delta = 1.0 + np.exp(log_delta_m1) # delta > 1 always
 
-            # Burr mode shape factor
-            ratio = (alpha - 1.0) / (delta * alpha + 1.0)
+            # Burr mode shape factor: (delta-1)/(alpha*delta+1), delta > 1 guaranteed
+            ratio = (delta - 1.0) / (alpha * delta + 1.0)
             if ratio <= 0:
                 return -1e10
 
@@ -269,9 +269,9 @@ class CompositeSeverityRegressor:
         def neg_loglik(params):
             w = params[:X.shape[1]]
             log_sigma = params[X.shape[1]]
-            log_alpha_m1 = params[X.shape[1] + 1]
-            log_delta = params[X.shape[1] + 2]
-            return -_compute_loglik(w, log_sigma, log_alpha_m1, log_delta)
+            log_alpha = params[X.shape[1] + 1]
+            log_delta_m1 = params[X.shape[1] + 2]
+            return -_compute_loglik(w, log_sigma, log_alpha, log_delta_m1)
 
         # Warm start: fit model without covariates first
         simple_model = LognormalBurrComposite(threshold_method="mode_matching", n_starts=3)
@@ -288,11 +288,13 @@ class CompositeSeverityRegressor:
         w0 = np.zeros(X.shape[1])
         w0[0] = np.log(beta0)  # intercept
 
+        # delta0 must be > 1 for mode existence; clip to at least 1.1
+        delta0_mm = max(delta0, 1.1)
         x0_base = [
             *w0,
             np.log(sigma0),
-            np.log(max(alpha0 - 1.0, 0.1)),
-            np.log(delta0),
+            np.log(alpha0),           # log(alpha) — unconstrained
+            np.log(delta0_mm - 1.0),  # log(delta - 1) — ensures delta > 1
         ]
 
         # Multi-start
@@ -325,12 +327,12 @@ class CompositeSeverityRegressor:
         # Extract results
         w = best_result.x[:X.shape[1]]
         log_sigma = best_result.x[X.shape[1]]
-        log_alpha_m1 = best_result.x[X.shape[1] + 1]
-        log_delta = best_result.x[X.shape[1] + 2]
+        log_alpha = best_result.x[X.shape[1] + 1]
+        log_delta_m1 = best_result.x[X.shape[1] + 2]
 
         sigma = np.exp(log_sigma)
-        alpha = 1.0 + np.exp(log_alpha_m1)
-        delta = np.exp(log_delta)
+        alpha = np.exp(log_alpha)
+        delta = 1.0 + np.exp(log_delta_m1)  # > 1 enforced
 
         self.coef_ = w[1:]      # slope coefficients (excluding intercept)
         self.intercept_ = w[0]  # log-scale intercept
@@ -344,10 +346,18 @@ class CompositeSeverityRegressor:
     def _predict_thresholds_raw(
         self, X: np.ndarray, w: np.ndarray, alpha: float, delta: float
     ) -> np.ndarray:
-        """Compute per-observation thresholds from regression coefficients."""
+        """Compute per-observation thresholds from regression coefficients.
+
+        Burr XII mode: beta * [(delta-1)/(alpha*delta+1)]^{1/delta}
+        Requires delta > 1.
+        """
         log_beta = X @ w
         beta = np.exp(log_beta)
-        ratio = (alpha - 1.0) / (delta * alpha + 1.0)
+        if delta <= 1.0:
+            return np.full(len(beta), np.nan)
+        ratio = (delta - 1.0) / (alpha * delta + 1.0)
+        if ratio <= 0:
+            return np.full(len(beta), np.nan)
         h = ratio ** (1.0 / delta)
         return beta * h
 
@@ -526,7 +536,12 @@ class CompositeSeverityRegressor:
         """
         X = self._prepare_X(X)
         n = len(X)
-        thresholds = self.predict_thresholds(X)
+        # Use _predict_thresholds_raw directly to avoid double-augmentation
+        if self._is_mode_matching:
+            alpha, delta = self.shape_params_
+            thresholds = self._predict_thresholds_raw(X, self._w, alpha, delta)
+        else:
+            thresholds = np.full(n, self.threshold_)
         means = np.zeros(n)
 
         if self._is_mode_matching:
@@ -602,7 +617,12 @@ class CompositeSeverityRegressor:
         if basic_limit is None:
             basic_limit = max(limits)
 
-        thresholds = self.predict_thresholds(X)
+        # Use _predict_thresholds_raw directly to avoid double-augmentation
+        if self._is_mode_matching:
+            alpha_mm, delta_mm = self.shape_params_
+            thresholds = self._predict_thresholds_raw(X, self._w, alpha_mm, delta_mm)
+        else:
+            thresholds = np.full(n, self.threshold_)
         ilf_matrix = np.zeros((n, len(limits)))
 
         for i in range(n):

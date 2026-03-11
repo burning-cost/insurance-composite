@@ -19,13 +19,16 @@ def _lognormal_burr_composite(n: int, seed: int = 42) -> np.ndarray:
     """
     Generate from LognormalBurr composite with known parameters.
 
-    Parameters: mu=7.5, sigma=1.2 (body), alpha=2.5, delta=1.2, beta=8000 (tail)
-    threshold = beta * [(alpha-1)/(delta*alpha+1)]^{1/delta} ~ 4800
+    Parameters: sigma=1.2 (body), alpha=2.5, delta=2.0, beta=10000 (tail)
+    threshold = beta * [(delta-1)/(alpha*delta+1)]^{1/delta} ~ 4082
+
+    Note: delta > 1 is required for the Burr XII mode to exist.
+    The correct mode formula is beta * [(delta-1)/(alpha*delta+1)]^{1/delta}.
     """
     rng = np.random.default_rng(seed)
-    # Tail Burr XII params
-    alpha, delta, beta = 2.5, 1.2, 8000.0
-    ratio = (alpha - 1.0) / (delta * alpha + 1.0)
+    # Tail Burr XII params (delta=2.0 > 1 required for mode)
+    alpha, delta, beta = 2.5, 2.0, 10000.0
+    ratio = (delta - 1.0) / (alpha * delta + 1.0)
     threshold = beta * ratio ** (1.0 / delta)
     sigma = 1.2
     mu = sigma ** 2 + np.log(threshold)
@@ -145,7 +148,8 @@ def regression_data():
     n = 300
     x = rng.normal(0, 1, n)
 
-    alpha, delta = 2.5, 1.2
+    # delta=2.0 > 1 required for Burr XII mode existence
+    alpha, delta = 2.5, 2.0
     log_beta = 8.5 + 0.3 * x
     beta_arr = np.exp(log_beta)
     sigma = 1.2
@@ -153,7 +157,8 @@ def regression_data():
     y = np.zeros(n)
     for i in range(n):
         beta_i = beta_arr[i]
-        ratio = (alpha - 1.0) / (delta * alpha + 1.0)
+        # Correct mode formula: (delta-1)/(alpha*delta+1)
+        ratio = (delta - 1.0) / (alpha * delta + 1.0)
         t_i = beta_i * ratio ** (1.0 / delta)
         mu_i = sigma ** 2 + np.log(t_i)
 

@@ -686,12 +686,16 @@ class BurrTail(TailDistribution):
 
     def mode_value(self) -> Optional[float]:
         """
-        Burr XII mode: beta * [(alpha-1)/(delta*alpha+1)]^{1/delta}.
-        Exists and is positive for alpha > 1.
+        Burr XII mode: beta * [(delta-1)/(alpha*delta+1)]^{1/delta}.
+        Exists and is positive for delta > 1 (requires delta > 1, not alpha > 1).
+
+        Derivation: set d/dx log f = 0 for f(x) = alpha*delta/beta * (x/beta)^{delta-1}
+        * (1+(x/beta)^delta)^{-(alpha+1)}. Gives (x/beta)^delta = (delta-1)/(alpha*delta+1).
+        Requires delta > 1 for positive mode.
         """
-        if self._alpha <= 1.0:
+        if self._delta <= 1.0:
             return None
-        ratio = (self._alpha - 1.0) / (self._delta * self._alpha + 1.0)
+        ratio = (self._delta - 1.0) / (self._alpha * self._delta + 1.0)
         return self._beta * ratio ** (1.0 / self._delta)
 
     def mean(self, threshold: float = 0.0) -> float:
@@ -746,11 +750,12 @@ class BurrTail(TailDistribution):
         log_sf_t = self._log_sf_at_threshold(threshold)
 
         if require_mode:
-            # Reparameterisation: alpha = 1 + exp(u), so alpha > 1 always
+            # Mode requires delta > 1. Reparameterisation: delta = 1 + exp(v), so delta > 1.
+            # alpha is unconstrained (just needs > 0).
             def neg_loglik(params):
-                u, log_delta, log_beta = params
-                alpha = 1.0 + np.exp(u)
-                delta = np.exp(log_delta)
+                log_alpha, v, log_beta = params
+                alpha = np.exp(log_alpha)
+                delta = 1.0 + np.exp(v)  # > 1 always
                 beta = np.exp(log_beta)
                 lp = (
                     np.log(alpha) + np.log(delta) - np.log(beta)
@@ -762,16 +767,15 @@ class BurrTail(TailDistribution):
                     return 1e10
                 return -np.sum(lp)
 
-            # Init
-            alpha0 = max(self._alpha, 1.5)
-            u0 = np.log(alpha0 - 1.0)
+            # Init: ensure delta0 > 1
+            delta0 = max(self._delta, 1.1)
             result = optimize.minimize(
                 neg_loglik,
-                x0=[u0, np.log(self._delta), np.log(self._beta)],
+                x0=[np.log(self._alpha), np.log(delta0 - 1.0), np.log(self._beta)],
                 method="L-BFGS-B",
             )
-            self._alpha = 1.0 + np.exp(result.x[0])
-            self._delta = np.exp(result.x[1])
+            self._alpha = np.exp(result.x[0])
+            self._delta = 1.0 + np.exp(result.x[1])  # > 1 enforced
             self._beta = np.exp(result.x[2])
         else:
             def neg_loglik(params):

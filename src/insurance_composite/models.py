@@ -586,32 +586,33 @@ class LognormalBurrComposite(CompositeSeverityModel):
         # Initial points: one data-driven, rest random perturbations
         log_y = np.log(y)
         sigma_init = max(np.std(log_y), 0.3)
-        alpha_init = 2.0  # > 1 required
-        delta_init = 1.0
+        alpha_init = 2.0  # > 0 required
+        # delta needs > 1 for mode. Start with delta=1.5.
+        delta_init = 1.5
         t_rough = np.median(y)
-        # From mode formula: beta = t / [(alpha-1)/(delta*alpha+1)]^{1/delta}
-        ratio = (alpha_init - 1.0) / (delta_init * alpha_init + 1.0)
-        beta_init = t_rough / ratio ** (1.0 / delta_init)
-
+        # From mode formula: t = beta * [(delta-1)/(alpha*delta+1)]^{1/delta}
+        # => beta = t / [(delta-1)/(alpha*delta+1)]^{1/delta}
+        ratio_init = (delta_init - 1.0) / (alpha_init * delta_init + 1.0)
+        beta_init = t_rough / (ratio_init ** (1.0 / delta_init))
         starts = [
-            [np.log(sigma_init), np.log(alpha_init - 1.0), np.log(delta_init), np.log(beta_init)]
+            [np.log(sigma_init), np.log(alpha_init), np.log(delta_init - 1.0), np.log(beta_init)]
         ]
         for _ in range(self.n_starts - 1):
             s_rand = np.exp(rng.uniform(-0.5, 0.5)) * sigma_init
-            a_m1_rand = np.exp(rng.uniform(-0.5, 1.5))  # alpha - 1 > 0
-            d_rand = np.exp(rng.uniform(-0.5, 0.5))
+            a_rand = np.exp(rng.uniform(-0.3, 0.3)) * alpha_init  # alpha > 0
+            d_m1_rand = np.exp(rng.uniform(-0.5, 0.5)) * (delta_init - 1.0)  # delta - 1 > 0
             b_rand = np.exp(rng.uniform(-0.5, 0.5)) * beta_init
-            starts.append([np.log(s_rand), np.log(a_m1_rand), np.log(d_rand), np.log(b_rand)])
+            starts.append([np.log(s_rand), np.log(a_rand), np.log(d_m1_rand), np.log(b_rand)])
 
         def neg_loglik_mode_match(params):
-            log_sigma, log_alpha_m1, log_delta, log_beta = params
+            log_sigma, log_alpha, log_delta_m1, log_beta = params
             sigma = np.exp(log_sigma)
-            alpha = 1.0 + np.exp(log_alpha_m1)  # > 1 always
-            delta = np.exp(log_delta)
+            alpha = np.exp(log_alpha)  # > 0 always
+            delta = 1.0 + np.exp(log_delta_m1)  # > 1 always (required for mode)
             beta = np.exp(log_beta)
 
-            # Derive threshold from Burr mode
-            ratio = (alpha - 1.0) / (delta * alpha + 1.0)
+            # Derive threshold from Burr mode: beta * [(delta-1)/(alpha*delta+1)]^{1/delta}
+            ratio = (delta - 1.0) / (alpha * delta + 1.0)
             if ratio <= 0:
                 return 1e10
             t = beta * ratio ** (1.0 / delta)
@@ -663,13 +664,13 @@ class LognormalBurrComposite(CompositeSeverityModel):
             )
 
         # Extract parameters from best result
-        log_sigma, log_alpha_m1, log_delta, log_beta = best_result.x
+        log_sigma, log_alpha, log_delta_m1, log_beta = best_result.x
         sigma = np.exp(log_sigma)
-        alpha = 1.0 + np.exp(log_alpha_m1)
-        delta = np.exp(log_delta)
+        alpha = np.exp(log_alpha)
+        delta = 1.0 + np.exp(log_delta_m1)  # > 1 enforced
         beta = np.exp(log_beta)
 
-        ratio = (alpha - 1.0) / (delta * alpha + 1.0)
+        ratio = (delta - 1.0) / (alpha * delta + 1.0)
         t = beta * ratio ** (1.0 / delta)
         mu = sigma ** 2 + np.log(t)
 

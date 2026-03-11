@@ -286,14 +286,17 @@ class TestLognormalBurrModeMatching:
         assert model.n_tail_ > 0
 
     def test_threshold_equals_burr_mode(self, lognormal_burr_data):
-        """After mode-matching fit, threshold == tail mode."""
+        """After mode-matching fit, threshold == tail mode (using correct formula)."""
         model = LognormalBurrComposite(threshold_method="mode_matching", n_starts=3)
         model.fit(lognormal_burr_data)
 
         alpha, delta, beta = model.tail_params_
-        ratio = (alpha - 1.0) / (delta * alpha + 1.0)
+        # Correct formula: beta * [(delta-1)/(alpha*delta+1)]^{1/delta}
+        ratio = (delta - 1.0) / (alpha * delta + 1.0)
         mode_expected = beta * ratio ** (1.0 / delta)
-        assert abs(model.threshold_ - mode_expected) < 1.0
+        assert abs(model.threshold_ - mode_expected) < 1.0, (
+            f"threshold={model.threshold_:.1f}, mode={mode_expected:.1f}"
+        )
 
     def test_lognormal_mu_consistent_with_mode_matching(self, lognormal_burr_data):
         """LN mode should equal threshold after mode-matching."""
